@@ -144,7 +144,8 @@ button.primary:hover { opacity: .9; }
 .ud-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .ud-credit { flex-shrink: 0; color: var(--orange); font-weight: 600; }
 .usage-detail-empty { font-size: 11px; color: var(--muted); padding: 6px 0; }
-.footer { margin-top: 16px; font-size: 10px; color: var(--muted); text-align: center; }
+.chart-tip { margin-top: 12px; font-size: 10px; color: var(--muted); text-align: center; }
+.footer { margin-top: 4px; font-size: 10px; color: var(--muted); text-align: center; }
 
 .flatpickr-calendar { background: #fff; border: 1px solid var(--border); box-shadow: 0 6px 24px rgba(0,0,0,.12); font-family: inherit; }
 .flatpickr-day.selected, .flatpickr-day.startRange, .flatpickr-day.endRange { background: var(--primary) !important; border-color: var(--primary) !important; color: #fff !important; }
@@ -222,7 +223,7 @@ button.primary:hover { opacity: .9; }
       <div class="card">
         <div class="card-head"><span class="drag-handle" title="拖拽排序">⠿</span><h3>签到状态</h3></div>
         <div class="signin-panel">
-          <div class="signin-tip" id="checkin-tip">每日签到，积分天天领</div>
+          <div class="signin-tip" id="checkin-tip">再接再厉～</div>
           <button class="signin-action" id="btn-checkin">立即签到</button>
         </div>
       </div>
@@ -237,7 +238,7 @@ button.primary:hover { opacity: .9; }
 
     <section class="sortable-item" data-id="usage">
       <div class="card" id="usage-card">
-        <div class="card-head"><span class="drag-handle" title="拖拽排序">⠿</span><h3>消耗明细</h3><span class="usage-hint">点击柱子查看该日明细</span></div>
+        <div class="card-head"><span class="drag-handle" title="拖拽排序">⠿</span><h3>消耗明细</h3><span class="usage-hint" id="usage-hint"></span></div>
         <div class="quick-row" id="quick-row">
           <button class="chip" data-range="today">今天</button>
           <button class="chip" data-range="yesterday">昨天</button>
@@ -257,6 +258,7 @@ button.primary:hover { opacity: .9; }
       </div>
     </section>
   </div>
+  <div class="chart-tip">点击柱子查看该日明细</div>
   <div class="footer" id="footer"></div>
 </div>
 
@@ -275,6 +277,7 @@ button.primary:hover { opacity: .9; }
   var state = { start: '', end: '', preset: '30d' };
   var ORDER_KEY = 'workbuddy-card-order';
   var detailDate = null;
+  var initialLoading = __INITIAL_LOADING__;
 
   function showLoading(text) {
     document.getElementById('loading-text').textContent = text || '加载中…';
@@ -285,6 +288,7 @@ button.primary:hover { opacity: .9; }
   }
 
   function fmt(n) { return Number(n || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 }); }
+  function fmt2(n) { return Number(n || 0).toFixed(2); }
   function pad(n) { return String(n).padStart(2, '0'); }
   function keyOf(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function shortOf(key) { return key ? key.slice(5).replace('-', '/') : ''; }
@@ -351,6 +355,11 @@ button.primary:hover { opacity: .9; }
     sourceData = data;
     hideLoading();
     if (!data.authorized) {
+      var authStatus = document.getElementById('auth-status');
+      if (data.error) {
+        authStatus.textContent = '数据加载失败：' + data.error + '，请重新授权或稍后重试';
+        authStatus.className = 'auth-status show error';
+      }
       document.getElementById('auth-page').classList.remove('hidden');
       document.getElementById('main-page').classList.add('hidden');
       return;
@@ -381,7 +390,7 @@ button.primary:hover { opacity: .9; }
     document.getElementById('kpi-remain').textContent = fmt(s.remainCredits);
 
     var checkin = data.checkin || {};
-    document.getElementById('checkin-tip').textContent = checkin.checkedToday ? '已签到，再接再厉，明天继续领积分～' : '每日签到领积分，加油再接再厉～';
+    document.getElementById('checkin-tip').textContent = checkin.checkedToday ? '再接再厉，明天继续领积分～' : '再接再厉～';
     var checkinBtn = document.getElementById('btn-checkin');
     checkinBtn.textContent = checkin.checkedToday ? '今日已签到' : '立即签到';
     checkinBtn.disabled = !!checkin.checkedToday;
@@ -415,7 +424,7 @@ button.primary:hover { opacity: .9; }
       if (!overviewChart) overviewChart = echarts.init(document.getElementById('overview-chart'), null, { renderer: 'canvas' });
       overviewChart.setOption({
         backgroundColor: 'transparent',
-        tooltip: { trigger: 'item', backgroundColor: '#fff', borderColor: '#e5e6eb', textStyle: { color: '#1d2129', fontSize: 12 } },
+        tooltip: { trigger: 'item', backgroundColor: '#fff', borderColor: '#e5e6eb', textStyle: { color: '#1d2129', fontSize: 12 }, formatter: function (p) { return p.name + '：<b>' + fmt2(p.value) + '</b> 积分'; } },
         series: [{
           type: 'pie', radius: ['56%', '80%'], center: ['50%', '50%'], avoidLabelOverlap: false,
           label: { show: true, position: 'center', formatter: function () { return fmt(s.remainCredits) + '\\n剩余'; }, color: '#1d2129', fontSize: 18, fontWeight: 'bold', lineHeight: 22 },
@@ -486,14 +495,16 @@ button.primary:hover { opacity: .9; }
   }
 
   function renderBar() {
+    var items = filteredUsage();
+    var rangeTotal = items.reduce(function (sum, d) { return sum + Number(d.credits || 0); }, 0);
+    document.getElementById('usage-hint').textContent = '积分总数：' + fmt2(rangeTotal);
     if (!window.echarts) return;
     if (!barChart) barChart = echarts.init(document.getElementById('bar'), null, { renderer: 'canvas' });
-    var items = filteredUsage();
     barChart.setOption({
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis', backgroundColor: '#fff', borderColor: '#e5e6eb', textStyle: { color: '#1d2129', fontSize: 12 }, formatter: function (params) { var p = params[0]; return p.axisValue + '<br/>消耗积分：<b>' + p.value + '</b>'; } },
+      tooltip: { trigger: 'axis', backgroundColor: '#fff', borderColor: '#e5e6eb', textStyle: { color: '#1d2129', fontSize: 12 }, formatter: function (params) { var p = params[0]; return p.axisValue + '<br/>消耗积分：<b>' + fmt2(p.value) + '</b>'; } },
       grid: { left: 38, right: 12, top: 16, bottom: 26 },
-      xAxis: { type: 'category', data: items.map(function (d) { return d.date.slice(5).replace('-', '/'); }), axisLabel: { color: '#86909c', fontSize: 10, interval: items.length > 20 ? 3 : 0 }, axisLine: { lineStyle: { color: '#e5e6eb' } }, axisTick: { show: false } },
+      xAxis: { type: 'category', data: items.map(function (d) { return d.date.slice(5).replace('-', '/'); }), axisLabel: { color: '#86909c', fontSize: 10, interval: 'auto', hideOverlap: true }, axisLine: { lineStyle: { color: '#e5e6eb' } }, axisTick: { show: false } },
       yAxis: { type: 'value', axisLabel: { color: '#86909c', fontSize: 10 }, splitLine: { lineStyle: { color: '#f0f1f2' } } },
       series: [{ type: 'bar', data: items.map(function (d) { return d.credits; }), barMaxWidth: 18, itemStyle: { color: '#3370ff', borderRadius: [3, 3, 0, 0] }, emphasis: { itemStyle: { color: '#1e5eff' } } }]
     }, true);
@@ -707,7 +718,7 @@ button.primary:hover { opacity: .9; }
       var btn = document.getElementById('btn-checkin');
       if (d.success) {
         btn.textContent = '今日已签到'; btn.disabled = true; btn.className = 'signin-action done';
-        document.getElementById('checkin-tip').textContent = '已签到，再接再厉，明天继续领积分～';
+        document.getElementById('checkin-tip').textContent = '再接再厉，明天继续领积分～';
       } else {
         btn.textContent = '重试签到'; btn.disabled = false;
         var notice = document.getElementById('notice');
@@ -721,7 +732,11 @@ button.primary:hover { opacity: .9; }
   initState();
   initPicker();
   initSortable();
-  render(sourceData);
+  if (initialLoading) {
+    vscode.postMessage({ command: 'ready' });
+  } else {
+    render(sourceData);
+  }
 })();
 </script>
 </body>
@@ -735,5 +750,6 @@ button.primary:hover { opacity: .9; }
     .replace(/__FLATPICKR_JS__/g, flatpickrJsUri.toString())
     .replace(/__ZH_LOCALE__/g, zhLocaleUri.toString())
     .replace(/__SORTABLE__/g, sortableUri.toString())
+    .replace(/__INITIAL_LOADING__/g, initialLoading ? 'true' : 'false')
     .replace(/__DATA__/g, payload);
 }

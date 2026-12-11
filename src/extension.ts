@@ -79,7 +79,13 @@ class DashboardViewProvider implements vscode.WebviewViewProvider {
     };
 
     view.webview.onDidReceiveMessage(async (message) => {
-      if (message?.command === 'refresh') {
+      if (message?.command === 'ready') {
+        if (currentData) {
+          postUpdate(currentData);
+        } else {
+          await loadAndUpdate(this.context);
+        }
+      } else if (message?.command === 'refresh') {
         await loadAndUpdate(this.context);
       } else if (message?.command === 'authorize') {
         await doAuthorize(this.context, 'login', undefined, message.region);
@@ -110,7 +116,7 @@ class DashboardViewProvider implements vscode.WebviewViewProvider {
           const result = await dailyCheckin(session);
           await view.webview.postMessage({ type: 'checkinResult', ...result });
           if (result.success) {
-            await loadAndUpdate(this.context, session);
+            await loadAndUpdate(this.context, session, true);
           }
         } catch (error) {
           await view.webview.postMessage({
@@ -135,7 +141,8 @@ class DashboardViewProvider implements vscode.WebviewViewProvider {
         createUnauthorizedData(getRegion()),
         true
       );
-      void loadAndUpdate(this.context);
+      // 页面脚本就绪后会发送 ready，再由 loadAndUpdate 推送真实数据，
+      // 避免消息早于脚本监听导致遮罩一直不消失。
     }
   }
 }
@@ -196,13 +203,14 @@ function setupAutoRefresh(context: vscode.ExtensionContext): void {
     autoRefreshDisposable = undefined;
   }
 
-  const minutes = vscode.workspace.getConfiguration('workbuddyCredit').get<number>('refreshInterval', 5);
+  const minutes = vscode.workspace.getConfiguration('workbuddyCredit').get<number>('refreshInterval', 0);
   if (!minutes || minutes <= 0) {
     return;
   }
 
   refreshTimer = setInterval(() => {
-    if (currentData?.authorized && (webviewView?.visible || panel?.visible)) {
+    const hasAccount = Boolean(currentData?.authorized || (currentData?.accounts?.length ?? 0) > 0);
+    if (hasAccount && (webviewView?.visible || panel?.visible)) {
       void loadAndUpdate(context);
     }
   }, minutes * 60 * 1000);
@@ -216,15 +224,6 @@ function setupAutoRefresh(context: vscode.ExtensionContext): void {
   context.subscriptions.push(autoRefreshDisposable);
 }
 
-function renderToTarget(context: vscode.ExtensionContext, data: DashboardData): void {
-  if (webviewView) {
-    webviewView.webview.html = renderDashboardHtml(webviewView.webview, context.extensionUri, data);
-  }
-  if (panel) {
-    panel.webview.html = renderDashboardHtml(panel.webview, context.extensionUri, data);
-  }
-}
-
 function postLoading(message = '加载中…'): void {
   void webviewView?.webview.postMessage({ type: 'loading', message });
   void panel?.webview.postMessage({ type: 'loading', message });
@@ -233,6 +232,11 @@ function postLoading(message = '加载中…'): void {
 function postHideLoading(): void {
   void webviewView?.webview.postMessage({ type: 'loading', hide: true });
   void panel?.webview.postMessage({ type: 'loading', hide: true });
+}
+
+function postUpdate(data: DashboardData): void {
+  void webviewView?.webview.postMessage({ type: 'update', data });
+  void panel?.webview.postMessage({ type: 'update', data });
 }
 
 type AuthMode = 'login' | 'add' | 'reauth';
@@ -341,7 +345,8 @@ async function doRemoveAllAccounts(context: vscode.ExtensionContext): Promise<vo
 
 async function loadAndUpdate(
   context: vscode.ExtensionContext,
-  explicitAccount?: AccountSession
+  explicitAccount?: AccountSession,
+  checkinJustSucceeded = false
 ): Promise<void> {
   postLoading('正在加载积分数据…');
   const session = explicitAccount ?? await loadActiveAccount(context);
@@ -350,7 +355,7 @@ async function loadAndUpdate(
   if (!session) {
     const data = attachAccounts(createUnauthorizedData(getRegion()), accountList, undefined);
     currentData = data;
-    renderToTarget(context, data);
+    postUpdate(data);
     updateStatusBar(data);
     return;
   }
@@ -361,20 +366,27 @@ async function loadAndUpdate(
     recordSnapshot(context, data.summary.usedCredits, data.summary.remainCredits);
     data.nickname = session.nickname;
     attachAccounts(data, accountList, activeId);
+    if (checkinJustSucceeded) {
+      data.checkin = {
+        streakDays: data.checkin?.streakDays ?? 0,
+        totalCredits: data.checkin?.totalCredits ?? 0,
+        checkedToday: true,
+        periodEnd: data.checkin?.periodEnd
+      };
+    }
 
     currentData = data;
-    renderToTarget(context, data);
+    postUpdate(data);
     updateStatusBar(data);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     const data = createUnauthorizedData(region);
-    data.authorized = true;
     data.error = reason;
     data.notice = `读取实时数据失败：${reason}`;
     data.nickname = session.nickname;
     attachAccounts(data, accountList, activeId);
     currentData = data;
-    renderToTarget(context, data);
+    postUpdate(data);
     updateStatusBar(data);
     void vscode.window.showErrorMessage(`WorkBuddy 积分看板加载失败：${reason}`);
   }
