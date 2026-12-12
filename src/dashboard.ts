@@ -311,7 +311,7 @@ button.primary:hover { opacity: .9; }
 
   function renderAccountSelect(data) {
     var select = document.getElementById('account-select');
-    select.options.length = 0;
+    select.innerHTML = '';
 
     var accountGroup = document.createElement('optgroup');
     accountGroup.label = '当前账号';
