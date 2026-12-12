@@ -2,7 +2,7 @@
   "name": "workbuddy-credit-dashboard",
   "displayName": "WorkBuddy Credit Dashboard",
   "description": "不用离开编辑器，实时查看 WorkBuddy / CodeBuddy 积分余额、每日消耗明细与签到状态，支持多账号切换。",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "icon": "media/marketplace-icon.png",
   "publisher": "yangbaichao",
   "license": "MIT",
