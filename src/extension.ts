@@ -24,6 +24,7 @@ let panel: vscode.WebviewPanel | undefined;
 let currentData: DashboardData | undefined;
 let statusBar: vscode.StatusBarItem;
 let refreshTimer: NodeJS.Timeout | undefined;
+let loadSeq = 0;
 let autoRefreshDisposable: vscode.Disposable | undefined;
 
 function formatCompact(value: number): string {
@@ -35,6 +36,10 @@ function formatCompact(value: number): string {
 
 function getRegion(): string {
   return vscode.workspace.getConfiguration('workbuddyCredit').get<string>('region', 'cn') || 'cn';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function maskUid(uid?: string): string {
@@ -349,10 +354,12 @@ async function loadAndUpdate(
   checkinJustSucceeded = false
 ): Promise<void> {
   postLoading('正在加载积分数据…');
+  const seq = ++loadSeq;
   const session = explicitAccount ?? await loadActiveAccount(context);
   const accountList = Object.values(await loadAccounts(context));
   const activeId = session?.id;
   if (!session) {
+    if (seq !== loadSeq) return;
     const data = attachAccounts(createUnauthorizedData(getRegion()), accountList, undefined);
     currentData = data;
     postUpdate(data);
@@ -362,7 +369,24 @@ async function loadAndUpdate(
 
   const region = session.region;
   try {
-    const data = await fetchDashboard(session, region);
+    const beforeRemain = checkinJustSucceeded && currentData?.authorized && currentData.activeAccountId === activeId
+      ? currentData.summary.remainCredits
+      : undefined;
+    let data = await fetchDashboard(session, region);
+    // 签到成功后余额接口可能短暂返回旧值，重试几次直到余额增加
+    if (beforeRemain !== undefined && data.summary.remainCredits <= beforeRemain) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await sleep(1500);
+        try {
+          const retried = await fetchDashboard(session, region);
+          data = retried;
+          if (retried.summary.remainCredits > beforeRemain) break;
+        } catch (error) {
+          console.error('[workbuddy-credit] refresh after checkin failed: ' + (error instanceof Error ? error.message : String(error)));
+        }
+      }
+    }
+    if (seq !== loadSeq) return;
     recordSnapshot(context, data.summary.usedCredits, data.summary.remainCredits);
     data.nickname = session.nickname;
     attachAccounts(data, accountList, activeId);
@@ -379,6 +403,7 @@ async function loadAndUpdate(
     postUpdate(data);
     updateStatusBar(data);
   } catch (error) {
+    if (seq !== loadSeq) return;
     const reason = error instanceof Error ? error.message : String(error);
     const data = createUnauthorizedData(region);
     data.error = reason;

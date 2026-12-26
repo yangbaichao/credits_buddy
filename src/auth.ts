@@ -24,18 +24,69 @@ export function accountIdFor(session: AuthSession): string {
   return `${region}:${uid}`;
 }
 
-function nicknameFromToken(token: string): string {
+function tokenPayload(token: string): any {
   try {
     const parts = token.split('.');
-    if (parts.length < 2) return '';
+    if (parts.length < 2) return undefined;
     let payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     payload += '='.repeat((4 - (payload.length % 4)) % 4);
     const decoded = Buffer.from(payload, 'base64').toString('utf8');
     const obj = JSON.parse(decoded);
-    return String(obj.nickname ?? obj.preferred_username ?? obj.name ?? '');
+    return obj && typeof obj === 'object' ? obj : undefined;
   } catch {
-    return '';
+    return undefined;
   }
+}
+
+function nicknameFromToken(token: string): string {
+  const obj = tokenPayload(token);
+  if (!obj) return '';
+  return String(obj.nickname ?? obj.preferred_username ?? obj.name ?? '');
+}
+
+function uidFromToken(token: string): string {
+  const obj = tokenPayload(token);
+  if (!obj) return '';
+  const value = obj.uid ?? obj.userId ?? obj.user_id ?? obj.accountUid ?? obj.account_uid ?? obj.sub ?? obj.openId ?? obj.open_id;
+  return value === undefined || value === null ? '' : String(value);
+}
+
+function normalizeNickname(nickname?: string): string {
+  return String(nickname ?? '').trim().toLowerCase();
+}
+
+// 判断两个会话是否属于同一登录用户。优先用 uid；任一方缺少 uid 时用同区域昵称兜底，
+// 因为旧版本 token 响应里没有 uid，账号 id 退化为 token 哈希，重新登录就会产生重复账号。
+function sameIdentity(
+  a: { domain: string; uid?: string; nickname?: string },
+  b: { domain: string; uid?: string; nickname?: string }
+): boolean {
+  if (regionForDomain(a.domain) !== regionForDomain(b.domain)) return false;
+  const uidA = a.uid || '';
+  const uidB = b.uid || '';
+  if (uidA && uidB) return uidA === uidB;
+  const nickA = normalizeNickname(a.nickname);
+  const nickB = normalizeNickname(b.nickname);
+  return Boolean(nickA && nickA === nickB);
+}
+
+function dedupeAccounts(accounts: AccountMap): AccountMap {
+  const sorted = Object.values(accounts).sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+  const result: AccountMap = {};
+  for (const account of sorted) {
+    const duplicateKey = Object.keys(result).find((key) => sameIdentity(result[key], account));
+    if (duplicateKey) {
+      const kept = result[duplicateKey];
+      delete result[duplicateKey];
+      result[account.id] = {
+        ...account,
+        addedAt: Math.min(kept.addedAt, account.addedAt)
+      };
+    } else {
+      result[account.id] = account;
+    }
+  }
+  return result;
 }
 
 function fillNickname(session: AuthSession): AuthSession {
@@ -82,7 +133,7 @@ function parseAccounts(raw: string | undefined): AccountMap {
         lastUsedAt: Number((item as AccountSession).lastUsedAt) || Date.now()
       };
     });
-    return result;
+    return dedupeAccounts(result);
   } catch {
     return {};
   }
@@ -178,11 +229,19 @@ export async function saveAccount(
   previousId?: string
 ): Promise<AccountSession> {
   const accounts = await loadAccounts(context);
-  const previous = previousId ? accounts[previousId] : accounts[accountIdFor(session)];
+  let previous: AccountSession | undefined = previousId ? accounts[previousId] : accounts[accountIdFor(session)];
+  if (!previous) {
+    previous = Object.values(accounts).find((item) => sameIdentity(item, session));
+  }
   const account = toAccountSession(session, previous);
   if (previous && previous.id !== account.id) {
     delete accounts[previous.id];
   }
+  Object.keys(accounts).forEach((key) => {
+    if (key !== account.id && sameIdentity(accounts[key], account)) {
+      delete accounts[key];
+    }
+  });
   accounts[account.id] = account;
   await writeAccounts(context, accounts);
   await context.globalState.update(ACTIVE_KEY, account.id);
@@ -310,7 +369,7 @@ export async function authorize(region: string, callbacks: AuthorizeCallbacks = 
     const token = pickString(d, ['accessToken', 'access_token', 'token', 'authToken']);
     if (token) {
       console.error('[workbuddy-credit] token received after ' + attempt + ' polls');
-      const uid = pickString(d, ['uid', 'userId', 'user_id', 'accountUid', 'X-Account-Uid']);
+      const uid = pickString(d, ['uid', 'userId', 'user_id', 'accountUid', 'X-Account-Uid']) || uidFromToken(token);
       const nickname = pickString(d, ['nickname', 'nickName', 'nick', 'userName', 'user_name', 'name']) || nicknameFromToken(token);
       return { accessToken: token, uid, domain, nickname, source: 'oauth' };
     }

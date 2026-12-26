@@ -4,7 +4,7 @@
 
 一个 VS Code / CodeBuddy 编辑器扩展，在侧边栏可视化展示积分余额、每日消耗明细与签到状态。所有数据都来自官方接口，真实、不造假。同一个扩展同时服务于 WorkBuddy 和 CodeBuddy：每个账号独立保存登录态，在账号下拉中切换即可，多个账号可以同时保存。
 
-[![Version](https://img.shields.io/badge/version-0.1.3-blue.svg)](https://github.com/yangbaichao/credits_buddy)
+[![Version](https://img.shields.io/badge/version-0.1.5-blue.svg)](https://github.com/yangbaichao/credits_buddy)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![VS Code](https://img.shields.io/badge/VS%20Code-%5E1.75-blueviolet.svg)](https://code.visualstudio.com/)
 
