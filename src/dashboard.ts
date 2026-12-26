@@ -223,7 +223,7 @@ button.primary:hover { opacity: .9; }
       <div class="card">
         <div class="card-head"><span class="drag-handle" title="拖拽排序">⠿</span><h3>签到状态</h3></div>
         <div class="signin-panel">
-          <div class="signin-tip" id="checkin-tip">再接再厉～</div>
+          <div class="signin-tip" id="checkin-tip">今日还未签到，签到即可领积分～</div>
           <button class="signin-action" id="btn-checkin">立即签到</button>
         </div>
       </div>
@@ -390,7 +390,7 @@ button.primary:hover { opacity: .9; }
     document.getElementById('kpi-remain').textContent = fmt(s.remainCredits);
 
     var checkin = data.checkin || {};
-    document.getElementById('checkin-tip').textContent = checkin.checkedToday ? '再接再厉，明天继续领积分～' : '再接再厉～';
+    document.getElementById('checkin-tip').textContent = checkin.checkedToday ? '再接再厉，明天继续领积分～' : '今日还未签到，签到即可领积分～';
     var checkinBtn = document.getElementById('btn-checkin');
     checkinBtn.textContent = checkin.checkedToday ? '今日已签到' : '立即签到';
     checkinBtn.disabled = !!checkin.checkedToday;
